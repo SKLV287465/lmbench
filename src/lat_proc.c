@@ -51,7 +51,7 @@ main(int ac, char **av)
 	int warmup = 0;
 	int repetitions = TRIES;
 	int c;
-	char* usage = "[-P <parallelism>] [-W <warmup>] [-N <repetitions>] procedure|fork|exec|shell\n";
+	char* usage = "[-P <parallelism>] [-W <warmup>] [-N <repetitions>] procedure|fork|exec|shell|fatfork\n";
 
 	while (( c = getopt(ac, av, "P:W:N:")) != EOF) {
 		switch(c) {
@@ -83,6 +83,9 @@ main(int ac, char **av)
 		benchmp(NULL, do_fork, cleanup, 0, parallel, 
 			warmup, repetitions, NULL);
 		micro(STATIC_PREFIX "Process fork+exit", get_n());
+	} else if (!strcmp("fatfork", av[optind])){
+		benchmp(NULL, do_fat_fork,cleanup, 0, parallel, warmup, repetitions, NULL);
+		micro(STATIC_PREFIX, "Process fatfork+exit", get_n());
 	} else if (!strcmp("exec", av[optind])) {
 		benchmp(NULL, do_forkexec, cleanup, 0, parallel,
 			warmup, repetitions, NULL);
@@ -170,7 +173,35 @@ do_fork(iter_t iterations, void* cookie)
 		child_pid = 0;
 	}
 }
+
+void 
+do_fat_fork(iter_t iterations, void* cookie, uint64 size)
+{
+	signal(SIGCHLD, SIG_DFL);
+	handle_scheduler(benchmp_childid(), 0, 1);
+	// increase memory footprint of curproc by size.
+	char *area = mmap(NULL, size, PROT_WRITE | PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+	for (uint64 i = 0; i < size; ++i) {
+		area[i] = 'c';
+	}
+	while (iterations-- > 0) {
+		switch (child_pid = fork()) {
+		case -1:
+			perror("fork");
+			exit(1);
 	
+		case 0:	/* child */
+			handle_scheduler(benchmp_childid(), 1, 1);
+			exit(1);
+	
+		default:
+			waitpid(child_pid, NULL,0);
+		}
+		child_pid = 0;
+	}
+	free(area);
+}
+
 void 
 do_procedure(iter_t iterations, void* cookie)
 {
